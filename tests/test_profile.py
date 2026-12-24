@@ -44,3 +44,31 @@ class ProfileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             run(self.root, "finish", dict(revision=0, changes={"meal_planning": {"shared_menu": ["p2"]}}))
         self.assertEqual(run(self.root)["revision"], 0)
+
+    def test_three_stages_and_pending_estimate(self):
+        self.assertEqual(run(self.root)["stage"], "intro")
+        run(self.root, "finish", dict(revision=0, changes={
+            "members": {"a": {}}, "meal_planning": {"shared_menu": ["a"]},
+            "deferred": ["kitchen"]}))
+        self.assertEqual(run(self.root)["stage"], "first_shop")
+        run(self.root, "update", dict(revision=1, next="Хватило риса?",
+                                     changes={"assumptions": {"rice": {"grams": 90}}}))
+        self.assertEqual(run(self.root)["next"], "Хватило риса?")
+        with self.assertRaises(ValueError):
+            run(self.root, "purchased", dict(revision=2, changes={}, confirmed=False))
+        self.assertEqual(run(self.root)["stage"], "first_shop")
+        run(self.root, "purchased", dict(revision=2, changes={}, confirmed=True))
+        self.assertEqual(run(self.root)["stage"], "ongoing")
+        self.assertIsNone(run(self.root)["next"])
+        run(self.root, "update", dict(revision=3, changes={
+            "assumptions": {"rice": {"resolved": True}}, "portion_planning": {"rice": 100}}))
+        data = yaml.safe_load(self.path.read_text())
+        self.assertEqual(data["assumptions"]["rice"], {"grams": 90, "resolved": True})
+        self.assertEqual(data["deferred"], ["kitchen"])
+
+    def test_legacy_update_preserves_members(self):
+        self.root.mkdir()
+        self.path.write_text("members: {custom: {}}")
+        self.assertEqual(run(self.root)["stage"], "ongoing")
+        run(self.root, "update", dict(revision=0, changes={"shopping": {"market": True}}))
+        self.assertEqual(yaml.safe_load(self.path.read_text())["members"], {"custom": {}})

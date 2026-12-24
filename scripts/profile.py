@@ -37,8 +37,8 @@ def merge(target, patch):
 
 
 def run(root, command="start", request=None):
-    if command not in ("start", "answer", "finish"):
-        raise ValueError("start, answer, finish")
+    if command not in ("start", "answer", "finish", "update", "purchased"):
+        raise ValueError("start, answer, finish, update, purchased")
     path = root / "family.yaml"
     if not path.exists():
         if command != "start" or path.is_symlink():
@@ -48,20 +48,26 @@ def run(root, command="start", request=None):
         data = dict(profile_date=date.today().isoformat(), members={}, preferences={},
                     meal_planning={"shared_menu": None}, shopping={}, kitchen={},
                     portion_planning={}, planning_checks={}, family_dishes={},
-                    interview={"status": "active", "revision": 0, "next": FIRST})
+                    interview={"stage": "intro", "status": "active", "revision": 0, "next": FIRST})
         save(path, data)
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("members"), dict):
         raise ValueError("Проверьте family.yaml. Файл сохранён без изменений.")
     if "interview" not in data:
-        if not data["members"] or command != "start":
+        if not data["members"] or command not in ("start", "update", "purchased"):
             raise ValueError("Проверьте существующий профиль")
-        return {"status": "existing"}
+        if command == "start":
+            return {"status": "existing", "stage": "ongoing", "revision": 0}
+        data["interview"] = {"status": "existing", "stage": "ongoing",
+                             "revision": 0, "next": None}
     state = data["interview"]
+    state.setdefault("stage", "intro" if state["status"] == "active" else "ongoing")
     if command == "start":
         return state
-    if state["status"] != "active" or request["revision"] != state["revision"]:
+    if request["revision"] != state["revision"]:
         raise ValueError("Перечитайте актуальный профиль")
+    if (command in ("answer", "finish")) != (state["stage"] == "intro"):
+        raise ValueError("Команда не соответствует этапу")
     changes = request["changes"]
     if not isinstance(changes, dict) or "interview" in changes:
         raise ValueError("Некорректные изменения")
@@ -71,7 +77,17 @@ def run(root, command="start", request=None):
         if not isinstance(people, list) or not people or not all(
                 k in data["members"] for k in people):
             raise ValueError("Уточните участников общего меню")
-        state.update(status="complete", next=None)
+        state.update(status="complete", stage="first_shop", next=None)
+    elif command in ("update", "purchased"):
+        if command == "purchased":
+            if request.get("confirmed") is not True:
+                raise ValueError("Покупка не подтверждена")
+            state.update(stage="ongoing", next=None)
+        elif "next" in request:
+            question = request["next"]
+            if question is not None and (not isinstance(question, str) or not question.strip()):
+                raise ValueError("Проверьте следующий вопрос")
+            state["next"] = question
     else:
         if not isinstance(request["next"], str) or not request["next"].strip():
             raise ValueError("Укажите следующий вопрос")
